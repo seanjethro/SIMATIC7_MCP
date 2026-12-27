@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Dict, List, Tuple
+from unittest import mock
 
 import simatic_s7_mcp_server as srv
 from simatic_s7_mcp import (
@@ -609,16 +610,28 @@ class TestPreUploadConnectivityDiagnostics(unittest.TestCase):
         srv.set_access_mode("full")
         os.environ["S7_WRITES_ENABLED"] = "true"
 
-        res = json.loads(
-            srv.s7_plc_diagnose_connectivity(
-                host="127.0.0.1",
-                port=self.port,
-                rack=0,
-                slot=2,
-                probe_count=3,
-                verify_upload_channel=True,
+        with mock.patch.object(
+            srv.runtime_client.com_bridge,
+            "get_pgpc_interface",
+            return_value={
+                "detected": True,
+                "device_name": "TCP/IP(Auto)",
+                "interface_type": "tcpip_iso",
+                "is_plcsim": False,
+                "is_tcpip": True,
+                "is_mpi_profibus": False,
+            },
+        ):
+            res = json.loads(
+                srv.s7_plc_diagnose_connectivity(
+                    host="127.0.0.1",
+                    port=self.port,
+                    rack=0,
+                    slot=2,
+                    probe_count=3,
+                    verify_upload_channel=True,
+                )
             )
-        )
         self.assertTrue(res["success"], res)
         self.assertTrue(res["read_ready"])
         self.assertTrue(res["upload_ready"])

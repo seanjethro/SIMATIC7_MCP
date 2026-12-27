@@ -4,7 +4,7 @@ Implements frontier-lab token-economics patterns:
   1. Static Prompt-Cache-Safe Progressive Gateway (4 meta-tools, ~750 tokens vs ~13.6K)
      with zero mid-session `tools/list_changed` mutations (preserves KV prompt caching).
   2. Three-tier Progressive Discovery (`names` -> `compact` -> `schema` + 1 minimal example)
-     with BM25/weighted keyword & category ranking across all 40 underlying STEP 7 tools.
+     with BM25/weighted keyword & category ranking across all 44 underlying STEP 7 tools.
   3. Declarative JSON Pipeline Engine (`s7_pipeline`) with `$step_id.path` references,
      conditional `when` guards, and server-side field projection to collapse multi-turn
      engineering workflows into a single LLM round-trip.
@@ -22,6 +22,7 @@ import ast
 import hashlib
 import inspect
 import json
+import logging
 import math
 import os
 import re
@@ -31,6 +32,28 @@ import time
 import typing
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+logger = logging.getLogger(__name__)
+
+_MAX_REGEX_PATTERN_LEN = 200
+_MAX_REGEX_INPUT_BYTES = 256 * 1024  # 256 KB
+_NESTED_QUANTIFIER_RE = re.compile(r"\([^()]*[+*][^()]*\)\s*(?:[+*]|\{\s*\d+\s*,)")
+
+
+def _validate_safe_regex(
+    pattern: str,
+    *,
+    max_len: int = _MAX_REGEX_PATTERN_LEN,
+    flags: int = 0,
+) -> re.Pattern[str]:
+    """Validate regex pattern length and reject nested-quantifier ReDoS patterns."""
+    if not isinstance(pattern, str) or not pattern:
+        raise ValueError("Regex pattern must be a non-empty string.")
+    if len(pattern) > max_len:
+        raise ValueError(f"Regex pattern exceeds {max_len} character safety limit.")
+    if _NESTED_QUANTIFIER_RE.search(pattern):
+        raise ValueError("Regex pattern rejected due to nested-quantifier ReDoS risk.")
+    return re.compile(pattern, flags)
 
 
 # ============================================================================
@@ -467,11 +490,7 @@ class ArtifactStore:
     ) -> Dict[str, Any]:
         """Regex-search an artifact (line-based or pretty-expanded JSON lines) with bounded matches."""
         meta, text = self._load_meta_and_text(artifact_id)
-        if not pattern:
-            raise ValueError("pattern is required for grep.")
-        if len(pattern) > 256:
-            raise ValueError("Regex pattern exceeds 256 character safety limit.")
-        rx = re.compile(pattern, re.IGNORECASE)
+        rx = _validate_safe_regex(pattern, max_len=256, flags=re.IGNORECASE)
         # If minified single-line JSON, split pretty lines transiently for meaningful grep matches
         lines = text.splitlines()
         if len(lines) <= 2 and meta.get("ext") == ".json":
@@ -876,8 +895,8 @@ MINIMAL_TOOL_EXAMPLES: Dict[str, Dict[str, Any]] = {
     "s7_project_scaffold": {"project_name": "Line1", "cpu_mlfb": "6ES7 315-2EH14-0AB0", "include_mandatory_obs": True},
     "s7_project_browse": {"action": "list_projects"},
     "s7_hw_catalog_search": {"query": "CPU 315", "limit": 8},
-    "s7_hw_configure_station": {"station_name": "SIMATIC 300(1)", "cpu_mlfb": "6ES7 315-2EH14-0AB0", "clock_memory_byte": 0},
-    "s7_hw_manage_module": {"action": "add", "station_name": "SIMATIC 300(1)", "slot": 4, "mlfb": "6ES7 321-1BL00-0AA0"},
+    "s7_hw_configure_station": {"station_name": "SIMATIC 300(1)", "modules": [{"slot": 2, "module": "6ES7 315-2EH14-0AB0"}]},
+    "s7_hw_manage_module": {"action": "add", "station_name": "SIMATIC 300(1)", "slot": 4, "module": "6ES7 321-1BL00-0AA0"},
     "s7_hw_validate_and_verify_io": {"station_name": "SIMATIC 300(1)"},
     "s7_hw_cfg_io": {"action": "export", "station_name": "SIMATIC 300(1)"},
     "s7_hw_compile_station": {"station_name": "SIMATIC 300(1)"},
@@ -888,7 +907,7 @@ MINIMAL_TOOL_EXAMPLES: Dict[str, Dict[str, Any]] = {
     "s7_block_validate": {"language": "AWL", "source_code": "A I 0.0\n= Q 0.0"},
     "s7_symbols_manage": {"action": "list"},
     "s7_project_build_and_check": {"project_name": "Line1", "auto_generate_instance_dbs": True},
-    "s7_analyze_program": {"source_code": "A I 0.0\n= Q 0.0", "include_cross_references": True},
+    "s7_analyze_program": {"blocks": {"OB1": "A I 0.0\n= Q 0.0"}, "include_cross_references": True},
     "s7_verify_load_project": {"preset_id": "motor_starter"},
     "s7_verify_debug": {"action": "step_cycles", "cycles": 10},
     "s7_verify_io_and_force": {"action": "read_vat"},
@@ -897,18 +916,18 @@ MINIMAL_TOOL_EXAMPLES: Dict[str, Dict[str, Any]] = {
     "s7_verify_run_fat": {"action": "run"},
     "s7_plcsim_control": {"action": "status"},
     "s7_plcsim_run_scenario": {"steps": [{"set": {"I 0.0": True}, "cycles": 5, "expect": {"Q 0.0": True}}]},
-    "s7_run_closed_loop_sim": {"plant_type": "tank_level", "cycles": 40},
+    "s7_run_closed_loop_sim": {"duration_ms": 4000, "tick_ms": 100},
     "s7_plc_diagnose_connectivity": {"host": "192.168.0.1", "rack": 0, "slot": 2},
     "s7_plc_diagnose_faults": {"host": "192.168.0.1", "rack": 0, "slot": 2},
     "s7_plc_diff_online_offline": {"host": "192.168.0.1", "offline_blocks": ["OB1", "DB10"]},
-    "s7_plc_read": {"host": "192.168.0.1", "addresses": ["I 0.0", "Q 0.0", "MW 10"]},
-    "s7_plc_write": {"host": "192.168.0.1", "values": {"M 0.0": True}, "confirm_live_write": True},
+    "s7_plc_read": {"host": "192.168.0.1", "items": ["I 0.0", "Q 0.0", "MW 10"]},
+    "s7_plc_write": {"host": "192.168.0.1", "address": "M 0.0", "value": True, "confirm_live_write": True},
     "s7_plc_cpu_control": {"host": "192.168.0.1", "action": "RUN", "confirm_live_write": True},
-    "s7_plc_snapshot_and_restore_db": {"action": "snapshot", "host": "192.168.0.1", "db_numbers": [10]},
+    "s7_plc_snapshot_and_restore_db": {"action": "snapshot", "host": "192.168.0.1", "db_number": 10},
     "s7_plc_deploy_program": {"host": "192.168.0.1", "require_fat_pass": True, "confirm_live_write": True},
     "s7_plc_rollback": {"action": "list"},
     "s7_plc_block_ops": {"action": "list", "host": "192.168.0.1"},
-    "s7_collect_plc_data": {"host": "192.168.0.1", "addresses": ["MW 10"], "samples": 10},
+    "s7_collect_plc_data": {"host": "192.168.0.1", "tags": ["MW 10"], "samples": 10},
     "s7_generate_handover_package": {"project_name": "Line1", "generate_pdf": True},
     "s7_export_documentation_pdf": {"project_name": "Line1", "plc_family": "S7-300", "include_base64": False},
     "s7_safety_evaluate_change": {"project_name": "Line1", "host": "192.168.0.10", "blocks": {"OB1": "A I 0.0\n= Q 0.0"}},
@@ -971,7 +990,7 @@ COMMON_PARAM_DESCRIPTIONS: Dict[str, str] = {
     "block_name": "Block identifier (e.g., OB1, FC10, FB2, DB1, UDT1).",
     "blocks": "Mapping or list of block definitions to load, compare, or deploy.",
     "byte_length": "Number of bytes to read or write.",
-    "category": "Tool category filter (hw, iec, runtime, sim, safety, project, system).",
+    "category": "Tool category filter (workspace, hardware, authoring, verify, plc, handover, safety).",
     "change_request_id": "Staged safety change request ID (format: cr_<12hex>).",
     "client": "Target MCP client (claude-desktop, claude, vscode, antigravity, codex, all).",
     "code": "Sandboxed Python code snippet using s7.call(tool, **kw).",
@@ -1062,7 +1081,7 @@ class ToolCatalogRegistry:
 
     def __init__(self, tools_by_name: Dict[str, Tuple[Callable[..., Any], Any]]) -> None:
         self._entries: Dict[str, Dict[str, Any]] = {}
-        for name, (fn, annotations) in sorted(tools_by_name.items()):
+        for name, (fn, tool_annotations) in sorted(tools_by_name.items()):
             sig = inspect.signature(fn)
             doc_args = _parse_google_args_descriptions(inspect.getdoc(fn))
             req: List[str] = []
@@ -1093,7 +1112,7 @@ class ToolCatalogRegistry:
             self._entries[name] = {
                 "name": name,
                 "fn": fn,
-                "annotations": annotations,
+                "annotations": tool_annotations,
                 "category": cat,
                 "description": short_desc,
                 "required": req,
@@ -1131,7 +1150,7 @@ class ToolCatalogRegistry:
         detail_mode = (detail or "compact").strip().lower()
         if detail_mode not in ("names", "compact", "schema"):
             detail_mode = "compact"
-        cap = max(1, min(int(limit), 40))
+        cap = max(1, min(int(limit), 100))
 
         matched: List[Dict[str, Any]] = []
         if tools:
@@ -1434,14 +1453,34 @@ _BANNED_AST_NODES = (
     ast.Global,
     ast.Nonlocal,
     ast.ClassDef,
+    ast.FunctionDef,
     ast.AsyncFunctionDef,
+    ast.Lambda,
+    ast.GeneratorExp,
     ast.Await,
     ast.Yield,
     ast.YieldFrom,
     ast.With,
     ast.AsyncWith,
+    ast.Try,
     ast.Delete,
-)
+) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
+
+_BANNED_ATTRS: Set[str] = {
+    "gi_frame",
+    "gi_code",
+    "gi_yieldfrom",
+    "cr_frame",
+    "ag_frame",
+    "f_back",
+    "f_globals",
+    "f_locals",
+    "f_builtins",
+    "tb_frame",
+    "co_consts",
+    "format",
+    "format_map",
+}
 
 _BANNED_NAMES: Set[str] = {
     "eval",
@@ -1484,8 +1523,8 @@ def validate_sandbox_ast(code: str, max_chars: int = 8192, max_nodes: int = 500)
         if isinstance(node, _BANNED_AST_NODES):
             raise ValueError(f"Disallowed Python construct in sandbox: {type(node).__name__}")
         if isinstance(node, ast.Attribute):
-            if node.attr.startswith("__") or node.attr.endswith("__"):
-                raise ValueError(f"Dunder attribute access '{node.attr}' is forbidden in sandbox.")
+            if node.attr.startswith("_") or node.attr.endswith("__") or node.attr in _BANNED_ATTRS:
+                raise ValueError(f"Restricted attribute access '{node.attr}' is forbidden in sandbox.")
         if isinstance(node, ast.Name):
             if node.id.startswith("__") or node.id in _BANNED_NAMES:
                 raise ValueError(f"Identifier '{node.id}' is forbidden in sandbox.")
@@ -1493,7 +1532,7 @@ def validate_sandbox_ast(code: str, max_chars: int = 8192, max_nodes: int = 500)
 
 
 class _SandboxS7Proxy:
-    """Minimal, call-counted proxy exposed as `s7` inside opt-in Code Mode."""
+    """Minimal, closure-backed call-counted proxy exposed as `s7` inside opt-in Code Mode."""
 
     def __init__(
         self,
@@ -1501,30 +1540,40 @@ class _SandboxS7Proxy:
         artifact_store: Optional[ArtifactStore],
         max_calls: int = 40,
     ) -> None:
-        self._registry = registry
-        self._artifact_store = artifact_store
-        self._max_calls = max_calls
-        self.call_count = 0
-        self.called_tools: List[str] = []
+        state = {"calls": 0, "called_tools": []}
 
-    def call(self, tool_name: str, **kwargs: Any) -> Any:
-        if self.call_count >= self._max_calls:
-            raise RuntimeError(f"Code Mode call budget exceeded ({self._max_calls} tool calls).")
-        self.call_count += 1
-        self.called_tools.append(tool_name)
-        return self._registry.invoke_raw(tool_name, kwargs)
+        def _call(tool_name: str, **kwargs: Any) -> Any:
+            if state["calls"] >= max_calls:
+                raise RuntimeError(f"Code Mode call budget exceeded ({max_calls} tool calls).")
+            state["calls"] += 1
+            state["called_tools"].append(tool_name)
+            return registry.invoke_raw(tool_name, kwargs)
 
-    def discover(self, query: str = "", category: Optional[str] = None, detail: str = "compact") -> Dict[str, Any]:
-        return self._registry.discover(query=query, category=category, detail=detail)
+        def _discover(query: str = "", category: Optional[str] = None, detail: str = "compact") -> Dict[str, Any]:
+            return registry.discover(query=query, category=category, detail=detail)
 
-    def read_artifact(self, artifact_id: str) -> Any:
-        if self._artifact_store is None:
-            raise RuntimeError("Artifact store unavailable.")
-        raw = self._artifact_store.read_raw(artifact_id)
-        try:
-            return json.loads(raw)
-        except Exception:
-            return raw
+        def _read_artifact(artifact_id: str) -> Any:
+            if artifact_store is None:
+                raise RuntimeError("Artifact store unavailable.")
+            raw = artifact_store.read_raw(artifact_id)
+            try:
+                return json.loads(raw)
+            except Exception:
+                return raw
+
+        self.call = _call
+        self.discover = _discover
+        self.read_artifact = _read_artifact
+        self.max_calls = max_calls
+        self._state = state
+
+    @property
+    def call_count(self) -> int:
+        return int(self._state["calls"])
+
+    @property
+    def called_tools(self) -> List[str]:
+        return list(self._state["called_tools"])
 
 
 _SAFE_BUILTINS: Dict[str, Any] = {
@@ -1589,19 +1638,30 @@ def execute_code_mode(
     try:
         tree = validate_sandbox_ast(code)
     except Exception as exc:
+        logger.debug("Sandbox AST check rejected code: %s", exc)
         return {"ok": False, "error": f"Sandbox AST check failed: {exc}", "failure_category": "sandbox_rejected"}
 
     proxy = _SandboxS7Proxy(registry, artifact_store, max_calls=max_calls)
     timeout = max(0.5, min(float(timeout_seconds), 30.0))
     compiled = compile(tree, "<s7_code_exec>", "exec")
+    def _safe_re_search(pattern: str, text: str) -> bool:
+        if not isinstance(text, str) or len(text.encode("utf-8", errors="ignore")) > _MAX_REGEX_INPUT_BYTES:
+            raise ValueError(f"Regex input exceeds {_MAX_REGEX_INPUT_BYTES} byte safety limit.")
+        return bool(_validate_safe_regex(pattern).search(text))
+
+    def _safe_re_findall(pattern: str, text: str) -> List[Any]:
+        if not isinstance(text, str) or len(text.encode("utf-8", errors="ignore")) > _MAX_REGEX_INPUT_BYTES:
+            raise ValueError(f"Regex input exceeds {_MAX_REGEX_INPUT_BYTES} byte safety limit.")
+        return _validate_safe_regex(pattern).findall(text)
+
     env: Dict[str, Any] = {
         "__builtins__": dict(_SAFE_BUILTINS),
         "s7": proxy,
         "math": dict(_SAFE_MATH),
         "json_loads": json.loads,
         "json_dumps": minify_json,
-        "re_search": lambda p, s: bool(re.search(p, s)),
-        "re_findall": lambda p, s: re.findall(p, s),
+        "re_search": _safe_re_search,
+        "re_findall": _safe_re_findall,
         "result": None,
     }
 

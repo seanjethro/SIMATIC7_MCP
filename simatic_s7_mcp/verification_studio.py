@@ -834,6 +834,13 @@ def _canon_addr(raw: str) -> str:
     return re.sub(r"\s+", "", raw.strip().upper())
 
 
+def _canon_trace_addr(raw: str) -> str:
+    cleaned = re.sub(r"\s+", "", raw.strip())
+    if cleaned.upper().startswith("PLANT."):
+        return "PLANT." + cleaned.split(".", 1)[1]
+    return cleaned.upper()
+
+
 def parse_block_networks(block_name: str, language: str, source: str) -> List[Dict[str, Any]]:
     """Parse AWL/LAD/SCL/S7-GRAPH block source into structured renderable networks for live power-flow."""
     lang_up = (language or "AWL").strip().upper()
@@ -973,7 +980,7 @@ def parse_block_networks(block_name: str, language: str, source: str) -> List[Di
                         if ":=" in p:
                             k, v = p.split(":=", 1)
                             params_preview.append({"param": k.strip().upper(), "value": _canon_addr(v) if _ADDR_TOKEN_RE.search(v) else v.strip()})
-                elements.append({"kind": "call", "block": blk_ref, "instance_db": idb, "params": params_preview[:8]})
+                elements.append({"kind": "call", "block": blk_ref, "instance_db": idb, "params": params_preview})
                 continue
 
             parts = code.split(None, 1)
@@ -1044,12 +1051,20 @@ def analyze_static_safety_and_xref(
                 "symbol": addr_to_sym.get(ca, ""),
                 "reads": [],
                 "writes": [],
+                "assignment_writes": [],
                 "read_count": 0,
                 "write_count": 0,
+                "assignment_write_count": 0,
             },
         )
         loc = f"{block}:NW{nw_idx}"
-        if access == "W":
+        if access == "ASSIGN":
+            if loc not in rec["writes"]:
+                rec["writes"].append(loc)
+            rec["write_count"] += 1
+            rec["assignment_writes"].append(loc)
+            rec["assignment_write_count"] += 1
+        elif access == "W":
             if loc not in rec["writes"]:
                 rec["writes"].append(loc)
             rec["write_count"] += 1
@@ -1073,15 +1088,17 @@ def analyze_static_safety_and_xref(
                 if kind == "contact" and opnd:
                     _touch(opnd, bname, nw_idx, "R")
                 elif kind == "coil" and opnd:
-                    _touch(opnd, bname, nw_idx, "W")
                     mode = el.get("mode")
                     loc = f"{bname}:NW{nw_idx}"
                     if mode == "ASSIGN":
+                        _touch(opnd, bname, nw_idx, "ASSIGN")
                         assign_coils.setdefault(opnd, []).append(loc)
-                    elif mode == "SET":
-                        set_coils.setdefault(opnd, []).append(loc)
-                    elif mode == "RESET":
-                        reset_coils.setdefault(opnd, []).append(loc)
+                    else:
+                        _touch(opnd, bname, nw_idx, "W")
+                        if mode == "SET":
+                            set_coils.setdefault(opnd, []).append(loc)
+                        elif mode == "RESET":
+                            reset_coils.setdefault(opnd, []).append(loc)
                 elif kind == "timer" and opnd:
                     _touch(opnd, bname, nw_idx, "W")
                 elif kind == "counter" and opnd:
@@ -1239,6 +1256,14 @@ class SiemensVerificationSession:
         },
     ]
 
+    FAULT_ALIASES: Dict[str, str] = {
+        "sensor_wire_break": "analog_wire_break",
+        "profibus_rack_failure": "profinet_io_drop",
+        "scan_overrun_ob80": "scan_load_spike",
+        "estop_stuck": "estop_cut",
+        "motor_overload": "contactor_feedback_jam",
+    }
+
     def __init__(self, initial_preset: str = "conveyor_motor") -> None:
         self._lock = threading.RLock()
         self.plc = VirtualS7PLC()
@@ -1273,6 +1298,7 @@ class SiemensVerificationSession:
         self.network_breakpoints: set = set()
         self.condition_breakpoints: List[Dict[str, Any]] = []
         self.last_breakpoint_hit: Optional[Dict[str, Any]] = None
+        self._next_bp_id: int = 1
 
         # 1-Scan Trace Oscilloscope
         self.trace_channels: List[Dict[str, Any]] = []
@@ -1299,6 +1325,11 @@ class SiemensVerificationSession:
         self.fat_results: Dict[str, Any] = {"executed": False, "passed": False, "cases": []}
 
         self.load_preset(initial_preset)
+
+    @property
+    def block_sources(self) -> Dict[str, str]:
+        with self._lock:
+            return {b["name"]: b["source"] for b in self.blocks}
 
     # ---- Diagnostic Buffer & CPU LEDs ----
 
@@ -1382,7 +1413,9 @@ class SiemensVerificationSession:
             for wr in p.get("initial_writes", []):
                 self.plc.write_address(wr["address"], wr["value"], data_type=wr.get("data_type"))
 
+            self._hw_cfg_text = None
             self._rebuild_analysis_and_networks()
+            self.project_fingerprint = self._compute_current_fingerprint()
             self._init_plant_state()
             self.cpu_mode = "RUN_P"
             self.plc.cpu_mode = "RUN"
@@ -1892,6 +1925,8 @@ class SiemensVerificationSession:
 
     def set_fault(self, fault_id: str, active: bool) -> Dict[str, Any]:
         with self._lock:
+            norm_id = (fault_id or "").strip().lower()
+            fault_id = self.FAULT_ALIASES.get(norm_id, fault_id)
             if fault_id not in self.faults:
                 return {"ok": False, "error": f"Unknown fault '{fault_id}'."}
             prev = self.faults[fault_id]
@@ -1978,8 +2013,8 @@ class SiemensVerificationSession:
     def control_cpu(self, action: str, **kwargs: Any) -> Dict[str, Any]:
         with self._lock:
             act = (action or "").strip().lower()
-            if act in ("run", "run_p"):
-                self.cpu_mode = "RUN_P" if act == "run_p" else "RUN"
+            if act in ("run", "run_p", "continue"):
+                self.cpu_mode = "RUN_P" if act in ("run_p", "continue") else "RUN"
                 self.plc.cpu_mode = "RUN"
                 self.last_breakpoint_hit = None
                 self._log_diag("0x4304", "info", 1, f"CPU mode switched to {self.cpu_mode}.")
@@ -2219,8 +2254,10 @@ class SiemensVerificationSession:
                 val = kwargs.get("value")
                 if not addr or op not in ("==", "!=", ">", "<", ">=", "<="):
                     return {"ok": False, "error": "Provide valid address and operator (==, !=, >, <, >=, <=)."}
+                bp_id = f"BP-{self._next_bp_id}-{addr}"
+                self._next_bp_id += 1
                 bp = {
-                    "id": f"BP-{len(self.condition_breakpoints) + 1}-{addr}",
+                    "id": bp_id,
                     "address": addr,
                     "operator": op,
                     "value": val,
@@ -2325,7 +2362,9 @@ class SiemensVerificationSession:
                 return {"ok": True}
             if act == "arm":
                 self.trace_trigger["mode"] = str(kwargs.get("mode") or self.trace_trigger["mode"])
-                self.trace_trigger["channel"] = str(kwargs.get("channel") or (self.trace_channels[0]["address"] if self.trace_channels else ""))
+                self.trace_trigger["channel"] = _canon_trace_addr(
+                    str(kwargs.get("channel") or (self.trace_channels[0]["address"] if self.trace_channels else ""))
+                )
                 if kwargs.get("threshold") is not None:
                     self.trace_trigger["threshold"] = float(kwargs["threshold"])
                 self.trace_trigger["armed"] = True
@@ -2346,14 +2385,14 @@ class SiemensVerificationSession:
                 normalized: List[Dict[str, Any]] = []
                 for idx, ch in enumerate(chs):
                     if isinstance(ch, str):
-                        addr = _canon_addr(ch)
-                        parsed = parse_s7_address(addr)
-                        dt = (parsed.data_type if parsed else "BOOL").upper()
+                        addr = _canon_trace_addr(ch)
+                        parsed = None if addr.startswith("PLANT.") else parse_s7_address(addr)
+                        dt = "REAL" if addr.startswith("PLANT.") else (parsed.data_type if parsed else "BOOL").upper()
                         normalized.append({"address": addr, "label": addr, "type": "digital" if dt == "BOOL" else "analog", "data_type": dt})
                     elif isinstance(ch, dict) and ch.get("address"):
-                        addr = _canon_addr(str(ch["address"]))
-                        parsed = parse_s7_address(addr)
-                        dt = str(ch.get("data_type") or (parsed.data_type if parsed else "BOOL")).upper()
+                        addr = _canon_trace_addr(str(ch["address"]))
+                        parsed = None if addr.startswith("PLANT.") else parse_s7_address(addr)
+                        dt = str(ch.get("data_type") or ("REAL" if addr.startswith("PLANT.") else (parsed.data_type if parsed else "BOOL"))).upper()
                         normalized.append({
                             "address": addr,
                             "label": str(ch.get("label") or addr),
@@ -2560,80 +2599,99 @@ class SiemensVerificationSession:
             case_passed = True
             case_t0 = time.perf_counter()
 
-            for step in case["steps"]:
+            case_error: Optional[str] = None
+            for step in case.get("steps") or []:
+                if not isinstance(step, dict) or "op" not in step:
+                    case_passed = False
+                    case_error = f"Malformed FAT step: {step!r}"
+                    break
                 op = step["op"]
-                if op == "write":
-                    clone.write_tag(step["address"], step["value"], data_type=step.get("data_type"))
-                elif op == "force":
-                    clone.set_force(step["address"], step["value"], data_type=step.get("data_type"))
-                elif op == "unforce":
-                    clone.remove_force(step["address"])
-                elif op == "fault":
-                    clone.set_fault(step["fault_id"], bool(step.get("active", True)))
-                elif op == "brownout":
-                    clone.trigger_brownout_warm_restart()
-                elif op == "step":
-                    clone.step(cycles=int(step.get("cycles", 1)))
-                elif op == "assert":
-                    actual = clone._safe_read(step["address"], step.get("data_type"))
-                    expected = step["expect"]
-                    ok = (bool(actual) == bool(expected)) if isinstance(expected, bool) else (actual == expected)
-                    if not ok:
+                try:
+                    if op == "write":
+                        clone.write_tag(step["address"], step["value"], data_type=step.get("data_type"))
+                    elif op == "force":
+                        clone.set_force(step["address"], step["value"], data_type=step.get("data_type"))
+                    elif op == "unforce":
+                        clone.remove_force(step["address"])
+                    elif op == "fault":
+                        clone.set_fault(step["fault_id"], bool(step.get("active", True)))
+                    elif op == "brownout":
+                        clone.trigger_brownout_warm_restart()
+                    elif op == "step":
+                        clone.step(cycles=int(step.get("cycles", 1)))
+                    elif op == "assert":
+                        actual = clone._safe_read(step["address"], step.get("data_type"))
+                        expected = step["expect"]
+                        ok = (bool(actual) == bool(expected)) if isinstance(expected, bool) else (actual == expected)
+                        if not ok:
+                            case_passed = False
+                        assertions.append(
+                            {
+                                "label": step.get("label", f"{step['address']} == {expected}"),
+                                "address": step["address"],
+                                "expected": expected,
+                                "actual": actual,
+                                "passed": ok,
+                            }
+                        )
+                    elif op == "assert_range":
+                        actual = float(clone._safe_read(step["address"], step.get("data_type") or "REAL"))
+                        lo, hi = float(step["min"]), float(step["max"])
+                        ok = lo <= actual <= hi
+                        if not ok:
+                            case_passed = False
+                        assertions.append(
+                            {
+                                "label": step.get("label", f"{lo} <= {step['address']} <= {hi}"),
+                                "address": step["address"],
+                                "expected": f"{lo} .. {hi}",
+                                "actual": round(actual, 2),
+                                "passed": ok,
+                            }
+                        )
+                    elif op == "assert_watchdog":
+                        stats = clone._scan_stats()
+                        min_h = float(step.get("min_headroom_pct", 50.0))
+                        ok = stats["headroom_pct"] >= min_h
+                        if not ok:
+                            case_passed = False
+                        assertions.append(
+                            {
+                                "label": step.get("label", f"Watchdog headroom >= {min_h}%"),
+                                "address": "OB1_CYCLE",
+                                "expected": f">= {min_h:.1f}%",
+                                "actual": f"{stats['headroom_pct']:.1f}% (max {stats['max_scan_ms']:.3f}ms)",
+                                "passed": ok,
+                            }
+                        )
+                    else:
                         case_passed = False
-                    assertions.append(
-                        {
-                            "label": step.get("label", f"{step['address']} == {expected}"),
-                            "address": step["address"],
-                            "expected": expected,
-                            "actual": actual,
-                            "passed": ok,
-                        }
-                    )
-                elif op == "assert_range":
-                    actual = float(clone._safe_read(step["address"], step.get("data_type") or "REAL"))
-                    lo, hi = float(step["min"]), float(step["max"])
-                    ok = lo <= actual <= hi
-                    if not ok:
-                        case_passed = False
-                    assertions.append(
-                        {
-                            "label": step.get("label", f"{lo} <= {step['address']} <= {hi}"),
-                            "address": step["address"],
-                            "expected": f"{lo} .. {hi}",
-                            "actual": round(actual, 2),
-                            "passed": ok,
-                        }
-                    )
-                elif op == "assert_watchdog":
-                    stats = clone._scan_stats()
-                    min_h = float(step.get("min_headroom_pct", 50.0))
-                    ok = stats["headroom_pct"] >= min_h
-                    if not ok:
-                        case_passed = False
-                    assertions.append(
-                        {
-                            "label": step.get("label", f"Watchdog headroom >= {min_h}%"),
-                            "address": "OB1_CYCLE",
-                            "expected": f">= {min_h:.1f}%",
-                            "actual": f"{stats['headroom_pct']:.1f}% (max {stats['max_scan_ms']:.3f}ms)",
-                            "passed": ok,
-                        }
-                    )
+                        case_error = f"Unknown FAT step op '{op}'."
+                        break
+                except (KeyError, TypeError, ValueError) as exc:
+                    case_passed = False
+                    case_error = f"Invalid FAT step '{op}': {exc}"
+                    break
+
+            if not assertions and case_error is None:
+                case_passed = False
+                case_error = "FAT scenario must include at least one assertion."
 
             for nwid, cnt in clone.network_coverage.items():
                 agg_coverage[nwid] = agg_coverage.get(nwid, 0) + cnt
 
-            results.append(
-                {
-                    "id": case.get("id", f"FAT-{len(results) + 1}"),
-                    "name": case.get("name", f"Scenario {len(results) + 1}"),
-                    "category": case.get("category", "functional"),
-                    "description": case.get("description", ""),
-                    "passed": case_passed,
-                    "duration_ms": round((time.perf_counter() - case_t0) * 1000.0, 2),
-                    "assertions": assertions,
-                }
-            )
+            case_rec: Dict[str, Any] = {
+                "id": case.get("id", f"FAT-{len(results) + 1}"),
+                "name": case.get("name", f"Scenario {len(results) + 1}"),
+                "category": case.get("category", "functional"),
+                "description": case.get("description", ""),
+                "passed": case_passed,
+                "duration_ms": round((time.perf_counter() - case_t0) * 1000.0, 2),
+                "assertions": assertions,
+            }
+            if case_error:
+                case_rec["error"] = case_error
+            results.append(case_rec)
 
         passed_count = sum(1 for r in results if r["passed"])
         failed_count = len(results) - passed_count
@@ -2744,7 +2802,7 @@ class SiemensVerificationSession:
                 return {"ok": True, "format": "json", "content": json.dumps(cert, indent=2), "certificate": cert}
 
             lines = [
-                f"# Siemens SIMATIC STEP 7 — Factory Acceptance Test (FAT) Sign-Off Certificate",
+                "# Siemens SIMATIC STEP 7 — Factory Acceptance Test (FAT) Sign-Off Certificate",
                 "",
                 f"- **Project**: {cert['project_name']}",
                 f"- **Controller**: {cert['cpu_family']} (`{cert['order_number']}`)",

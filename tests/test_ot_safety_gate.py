@@ -102,7 +102,7 @@ class TestPolicyIntegrityAndVendorNeutralCore(unittest.TestCase):
             p = Path(tmp) / "safety_policy.json"
             tpl = create_default_plant_policy(plant_name="LineA", production_host="10.20.30.40")
             raw = json.dumps(tpl, indent=2)
-            p.write_text(raw, encoding="utf-8")
+            p.write_text(raw, encoding="utf-8", newline="\n")
             sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
             loaded = PlantSafetyPolicy.from_file(p, expected_sha256=sha)
@@ -110,7 +110,7 @@ class TestPolicyIntegrityAndVendorNeutralCore(unittest.TestCase):
             self.assertEqual(loaded.policy_sha256, sha)
 
             # Tamper with 1 byte -> must raise ValueError!
-            p.write_text(raw.replace("LineA", "LineB"), encoding="utf-8")
+            p.write_text(raw.replace("LineA", "LineB"), encoding="utf-8", newline="\n")
             with self.assertRaises(ValueError):
                 PlantSafetyPolicy.from_file(p, expected_sha256=sha)
 

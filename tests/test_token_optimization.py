@@ -318,6 +318,11 @@ class TestDiscoveryPipelineAndCodeModeSandbox(unittest.TestCase):
             "result = open('/etc/passwd').read()",
             "result = __builtins__",
             "result = getattr(s7, '_registry')",
+            "g = (x for x in range(2))\nresult = g.gi_frame",
+            "result = '{0.__class__}'.format(1)",
+            "result = s7._state",
+            "def f():\n    return 1\nresult = f()",
+            "result = (lambda x: x)(1)",
         ]
         for bad_code in escape_payloads:
             with self.assertRaises(ValueError, msg=f"Sandbox failed to reject: {bad_code}"):
@@ -325,6 +330,15 @@ class TestDiscoveryPipelineAndCodeModeSandbox(unittest.TestCase):
             exec_res = json.loads(srv.s7_code_exec(code=bad_code))
             self.assertFalse(exec_res["ok"])
             self.assertEqual(exec_res["failure_category"], "sandbox_rejected")
+
+        # ReDoS nested quantifier rejected inside Code Mode
+        redos_res = execute_code_mode(srv.TOOL_CATALOG, "result = re_search('(a+)+$', 'a' * 30 + '!')")
+        self.assertFalse(redos_res["ok"])
+        self.assertIn("ReDoS", redos_res["error"])
+
+        # Discover limit up to 100 returns all 44 tools in one call
+        all_tools = json.loads(srv.s7_discover(detail="names", limit=100))
+        self.assertEqual(all_tools["matched"], 44)
 
         # Timeout guard blocks infinite loop
         loop_res = execute_code_mode(srv.TOOL_CATALOG, "while True:\n    pass", timeout_seconds=0.5)

@@ -254,6 +254,75 @@ END_ORGANIZATION_BLOCK
         self.assertTrue(r_clr["ok"])
         self.assertEqual(r_clr["state"]["trace"]["total_samples"], 0)
 
+    def test_preset_fingerprint_reset_aliases_continue_and_fat_guards(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        custom = session.load_project_blocks(
+            name="CustomFP",
+            blocks={"OB1": "ORGANIZATION_BLOCK OB 1\nBEGIN\nNETWORK\nTITLE = T\n  A I0.0;\n  = Q0.0;\nEND_ORGANIZATION_BLOCK"},
+            hw_cfg="STATION S7300, \"SIMATIC 300(1)\"\nEND\n",
+        )
+        self.assertTrue(custom["ok"])
+        custom_fp = session.project_fingerprint
+
+        loaded = session.load_preset("tank_pid")
+        self.assertTrue(loaded["ok"])
+        self.assertIsNone(session._hw_cfg_text)
+        self.assertNotEqual(session.project_fingerprint, custom_fp)
+        self.assertEqual(session.project_fingerprint, session._compute_current_fingerprint())
+
+        # Fault alias resolves cleanly
+        alias_res = session.set_fault("sensor_wire_break", True)
+        self.assertTrue(alias_res["ok"])
+        self.assertTrue(alias_res["faults"]["analog_wire_break"])
+
+        # control_cpu("continue") resumes from paused breakpoint
+        session.cpu_mode = "PAUSED_BREAKPOINT"
+        cont = session.control_cpu("continue")
+        self.assertTrue(cont["ok"])
+        self.assertEqual(cont["cpu_mode"], "RUN_P")
+
+        # Monotonic breakpoint IDs avoid collisions after remove
+        b1 = session.manage_breakpoints("add_condition", address="Q0.0", operator="==", value=True)
+        id1 = b1["condition_breakpoints"][-1]["id"]
+        b2 = session.manage_breakpoints("add_condition", address="Q0.1", operator="==", value=True)
+        id2 = b2["condition_breakpoints"][-1]["id"]
+        session.manage_breakpoints("remove", id=id1)
+        b3 = session.manage_breakpoints("add_condition", address="Q0.2", operator="==", value=True)
+        id3 = b3["condition_breakpoints"][-1]["id"]
+        self.assertNotEqual(id2, id3)
+        self.assertEqual(len({id1, id2, id3}), 3)
+
+        # Trace preserves PLANT.level_pct casing
+        tr = session.manage_trace("set_channels", channels=["PLANT.level_pct", "q 0.0"])
+        self.assertTrue(tr["ok"])
+        self.assertEqual(tr["channels"][0]["address"], "PLANT.level_pct")
+        self.assertEqual(tr["channels"][1]["address"], "Q0.0")
+
+        # S/R latch is NOT flagged as duplicate '=' coil
+        sr_src = (
+            "ORGANIZATION_BLOCK OB 1\nBEGIN\n"
+            "NETWORK\nTITLE = Set\n  A I0.0;\n  S Q0.0;\n"
+            "NETWORK\nTITLE = Reset\n  A I0.1;\n  R Q0.0;\n"
+            "END_ORGANIZATION_BLOCK"
+        )
+        sr_audit, sr_xref = analyze_static_safety_and_xref([{"name": "OB1", "language": "AWL", "source": sr_src}], {}, "S7-300")
+        self.assertFalse(any(f["id"] == "DUP_COIL_Q0.0" for f in sr_audit["findings"]))
+        self.assertEqual(sr_xref["Q0.0"]["assignment_write_count"], 0)
+        self.assertEqual(sr_xref["Q0.0"]["write_count"], 2)
+
+        # FAT rejects zero-assertion, unknown op, and malformed steps
+        vacuous = session.run_fat_suite(custom_scenarios=[{"id": "BAD-0", "steps": [{"op": "step", "cycles": 1}]}])
+        self.assertFalse(vacuous["passed"])
+        self.assertIn("assertion", vacuous["cases"][0]["error"])
+
+        unknown_op = session.run_fat_suite(custom_scenarios=[{"id": "BAD-1", "steps": [{"op": "noop_typo"}]}])
+        self.assertFalse(unknown_op["passed"])
+        self.assertIn("Unknown FAT step op", unknown_op["cases"][0]["error"])
+
+        malformed = session.run_fat_suite(custom_scenarios=[{"id": "BAD-2", "steps": [{"op": "write"}]}])
+        self.assertFalse(malformed["passed"])
+        self.assertIn("Invalid FAT step", malformed["cases"][0]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

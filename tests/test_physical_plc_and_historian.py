@@ -239,15 +239,22 @@ class TestPhysicalPlcProtocolAndHistorian(unittest.TestCase):
 
     def test_com_download_script_hardening_and_post_download_verification(self) -> None:
         # 1. Verify COM PS daemon script fixes physical PLC download bugs:
-        #    - S7DoNotOverwrite = 2 (never 0 = S7AskUser modal hang)
+        #    - Verified S7ABATCX.TLB S7OverwriteFlags: S7OverwriteAsk=0 (modal hang),
+        #      S7OverwriteAll=2, S7OverwriteNone=4
         #    - $null = suppression on Download() calls
-        #    - Station download support + S7ONLINE PG/PC registry diagnostics
+        #    - Station download explicitly rejected (IS7Station/IS7Program lack Download())
+        #    - Simatic OAM PGSP.xml + SINEC\LogNames\S7ONLINE fallback PG/PC diagnostics
         self.assertIn("function Get-PgPcInterface", _PERSISTENT_PS32_DAEMON_SCRIPT)
+        self.assertIn("PGSP.xml", _PERSISTENT_PS32_DAEMON_SCRIPT)
         self.assertIn("SINEC\\LogNames\\S7ONLINE", _PERSISTENT_PS32_DAEMON_SCRIPT)
-        self.assertIn("if ($null -eq $req.overwrite -or [bool]$req.overwrite) { 1 } else { 2 }", _PERSISTENT_PS32_DAEMON_SCRIPT)
-        self.assertIn("$null = $ctx.station.Download($mode)", _PERSISTENT_PS32_DAEMON_SCRIPT)
+        self.assertIn("$script:S7OverwriteAll = 2", _PERSISTENT_PS32_DAEMON_SCRIPT)
+        self.assertIn("$script:S7OverwriteNone = 4", _PERSISTENT_PS32_DAEMON_SCRIPT)
+        self.assertIn(
+            "if ($null -eq $req.overwrite -or [bool]$req.overwrite) { $script:S7OverwriteAll } else { $script:S7OverwriteNone }",
+            _PERSISTENT_PS32_DAEMON_SCRIPT,
+        )
+        self.assertIn("failure_category = 'unsupported_operation'", _PERSISTENT_PS32_DAEMON_SCRIPT)
         self.assertIn("$null = $ctx.blocks.Download($mode)", _PERSISTENT_PS32_DAEMON_SCRIPT)
-        self.assertIn("$null = $ctx.program.Download($mode)", _PERSISTENT_PS32_DAEMON_SCRIPT)
         self.assertIn("$null = $hit.Download($mode)", _PERSISTENT_PS32_DAEMON_SCRIPT)
 
         # 2. Guardrails must still block download when not in FULL mode or S7_WRITES_ENABLED != true

@@ -1888,32 +1888,36 @@ class ApprovalTicketManager:
     def _connect_db(self) -> sqlite3.Connection:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self._db_path), timeout=15.0, isolation_level=None)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=FULL;")
-        conn.execute("PRAGMA busy_timeout=15000;")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS consumed_nonces (
-                nonce TEXT PRIMARY KEY,
-                ticket_id TEXT NOT NULL,
-                change_request_id TEXT,
-                approver_id TEXT,
-                target TEXT,
-                consumed_at_utc TEXT NOT NULL
+        try:
+            conn.execute("PRAGMA busy_timeout=15000;")
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=FULL;")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS consumed_nonces (
+                    nonce TEXT PRIMARY KEY,
+                    ticket_id TEXT NOT NULL,
+                    change_request_id TEXT,
+                    approver_id TEXT,
+                    target TEXT,
+                    consumed_at_utc TEXT NOT NULL
+                )
+                """
             )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS revoked_tickets (
-                ticket_id TEXT PRIMARY KEY,
-                actor TEXT NOT NULL,
-                reason TEXT NOT NULL,
-                revoked_at_utc TEXT NOT NULL
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS revoked_tickets (
+                    ticket_id TEXT PRIMARY KEY,
+                    actor TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    revoked_at_utc TEXT NOT NULL
+                )
+                """
             )
-            """
-        )
-        return conn
+            return conn
+        except Exception:
+            conn.close()
+            raise
 
     def _get_ed25519_private_key(self) -> Optional[bytes]:
         raw = (os.environ.get("S7_APPROVAL_PRIVATE_KEY", "") or "").strip()

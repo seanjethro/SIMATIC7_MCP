@@ -1224,7 +1224,10 @@ class TestAuditRemediationBugs01To14(unittest.TestCase):
         from simatic_s7_mcp.com_worker import _PERSISTENT_PS32_DAEMON_SCRIPT
         self.assertEqual(FailureCategory.ALREADY_EXISTS.value, "already_exists")
         self.assertIn("failure_category = 'already_exists'", _PERSISTENT_PS32_DAEMON_SCRIPT)
-        self.assertIn("S7300Station=30, S7400Station=31, S7PCStation=32", _PERSISTENT_PS32_DAEMON_SCRIPT)
+        self.assertIn(
+            "S7300Station=1314969, S7400Station=1314970, S7HStation=1315650, S7PCStation=1315651",
+            _PERSISTENT_PS32_DAEMON_SCRIPT,
+        )
         self.assertIn("station_error", _PERSISTENT_PS32_DAEMON_SCRIPT)
 
         # Verify s7_com_create_project propagates top-level failure_category
@@ -1269,7 +1272,7 @@ class TestAuditRemediationBugs01To14(unittest.TestCase):
         from simatic_s7_mcp.com_worker import _PERSISTENT_PS32_DAEMON_SCRIPT
         self.assertIn("$null = $found.GenerateSource($outFile, 0)", _PERSISTENT_PS32_DAEMON_SCRIPT)
         self.assertIn("$null = $ctx.program.SymbolTable.Export($outFile)", _PERSISTENT_PS32_DAEMON_SCRIPT)
-        self.assertIn("$null = $ctx.program.SymbolTable.Import($inFile, 1)", _PERSISTENT_PS32_DAEMON_SCRIPT)
+        self.assertIn("$rc = [int]$ctx.program.SymbolTable.Import($inFile, $flags)", _PERSISTENT_PS32_DAEMON_SCRIPT)
 
         # Python side must gracefully unwrap [..., {dict}] JSON arrays instead of crashing with AttributeError
         worker = PersistentComWorker()
