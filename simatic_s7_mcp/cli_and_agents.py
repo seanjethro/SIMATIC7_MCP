@@ -216,7 +216,10 @@ def generate_client_config(
         "S7_MCP_SURFACE": surf,
     }
     args = [script, "--mode", mode, "--surface", surf]
-    uvx_args = ["simatic-s7-classic-mcp", "--mode", mode, "--surface", surf]
+    uvx_args = [
+        "--from", "git+https://github.com/seanjethro/simatic7-mcp",
+        "simatic-s7-mcp", "--mode", mode, "--surface", surf,
+    ]
     if enable_code_mode:
         env_map["S7_MCP_CODE_MODE"] = "true"
         args.append("--enable-code-mode")

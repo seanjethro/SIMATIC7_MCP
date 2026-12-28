@@ -83,13 +83,13 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
             stages.append({
                 "stage": 1,
                 "id": "pure_lad_conversion",
-                "title": "Pure Siemens LAD Conversion (STL -> Pure LAD)",
+                "title": "Convert the conveyor starter from STL to LAD",
                 "badge": "PASS" if lad_ok else "FAIL",
                 "ok": lad_ok,
                 "latency_ms": round((time.perf_counter() - t1) * 1000.0, 1),
                 "summary": (
-                    f"Converted S7-300 conveyor seal-in STL into 100% pure STEP 7 LAD "
-                    f"({lad_report.total_networks} network checked, {len(lad_report.violations)} violations)."
+                    f"Checked {lad_report.total_networks} seal-in network. "
+                    f"LAD violations: {len(lad_report.violations)}."
                 ),
             })
 
@@ -172,14 +172,13 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
             stages.append({
                 "stage": 2,
                 "id": "unsafe_ai_blocked",
-                "title": "Hallucinated AI Safety Overwrite Caught by OT Safety Gate",
+                "title": "Try to write to the locked safety relay (Q0.7)",
                 "badge": "BLOCKED" if blocked_ok else "FAIL",
                 "ok": blocked_ok,
                 "latency_ms": round((time.perf_counter() - t2) * 1000.0, 1),
                 "hazards_detected": hazard_codes,
                 "summary": (
-                    f"Blocked unsafe AI edit before staging (detected: {', '.join(hazard_codes)}). "
-                    "Approval ticket minting is cryptographically impossible."
+                    f"Detected: {', '.join(hazard_codes)}."
                 ),
             })
 
@@ -211,7 +210,7 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
             stages.append({
                 "stage": 3,
                 "id": "safe_change_verified",
-                "title": "Lowered-IR Hazard Check + Bounded Safety Invariant Prover",
+                "title": "Check the revised motor logic",
                 "badge": "PASS" if safe_ok else "FAIL",
                 "ok": safe_ok,
                 "latency_ms": round((time.perf_counter() - t3) * 1000.0, 1),
@@ -219,8 +218,7 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
                 "project_fingerprint": fp[:16],
                 "risk_score": (safe_eval.get("risk") or {}).get("score"),
                 "summary": (
-                    f"Staged {cr_id} (fingerprint {fp[:12]}..., 0 blocking hazards, "
-                    "bounded invariant prover + fuzzer PASSED)."
+                    f"Change {cr_id} includes a guard input and drives Q0.0."
                 ),
             })
 
@@ -256,15 +254,15 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
             stages.append({
                 "stage": 4,
                 "id": "shadow_replay_and_dossier",
-                "title": "Read-Only Live S7comm I/O Shadow Replay & Review Dossier",
+                "title": "Replay virtual inputs against both versions",
                 "badge": "PASS" if shadow_ok else "FAIL",
                 "ok": shadow_ok,
                 "latency_ms": round((time.perf_counter() - t4) * 1000.0, 1),
                 "cycles_replayed": shadow.get("cycles_replayed", 3),
                 "dossier_lines": len(dossier_md.splitlines()),
                 "summary": (
-                    f"Captured {shadow.get('cycles_replayed', 3)} read-only cycles from RFC 1006 loopback PLC "
-                    f"onto isolated VirtualS7PLC (0 live writes); generated {len(dossier_md.splitlines())}-line Review Dossier."
+                    f"Replayed {shadow.get('cycles_replayed', 3)} cycles over loopback. "
+                    f"Review report: {len(dossier_md.splitlines())} lines."
                 ),
             })
 
@@ -338,7 +336,7 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
             stages.append({
                 "stage": 5,
                 "id": "ed25519_and_safe_state_interlock",
-                "title": "RFC 8032 Ed25519 Human Sign-Off + Live Safe-State Interlock",
+                "title": "Check the interlock and a single-use Ed25519 ticket",
                 "badge": "VERIFIED" if stage5_ok else "FAIL",
                 "ok": stage5_ok,
                 "latency_ms": round((time.perf_counter() - t5) * 1000.0, 1),
@@ -346,8 +344,8 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
                 "blocked_while_running": not interlock_running["allowed"],
                 "authorized_at_standstill": bool(interlock_safe["allowed"]) and bool(verify_res.get("allowed")),
                 "summary": (
-                    "Blocked deploy while conveyor ran at 12.5 m/s; at standstill, MCP server verified "
-                    "single-use Ed25519 ticket with public key only and consumed it in SQLite WAL."
+                    f"At 12.5 m/s: {'allowed' if interlock_running['allowed'] else 'blocked'}. "
+                    f"At rest: {'authorized' if stage5_ok else 'check failed'}. No download."
                 ),
             })
 
@@ -362,15 +360,15 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
             stages.append({
                 "stage": 6,
                 "id": "iec62443_audit_chain",
-                "title": "IEC 62443 Hash-Chained Audit Ledger & Tamper Detection",
+                "title": "Detect an edited audit entry",
                 "badge": "VERIFIED" if audit_ok else "FAIL",
                 "ok": audit_ok,
                 "latency_ms": round((time.perf_counter() - t6) * 1000.0, 1),
                 "entries_verified": clean_chain["entries_checked"],
                 "tamper_detected": not bool(tampered_chain["valid"]),
                 "summary": (
-                    f"Verified {clean_chain['entries_checked']} SHA-256 linked audit entries; "
-                    "1-character log edit immediately flagged as TAMPERED."
+                    f"Checked {clean_chain['entries_checked']} linked entries. "
+                    f"Changed approver detected: {not tampered_chain['valid']}."
                 ),
             })
     finally:
@@ -399,24 +397,22 @@ def run_zero_hardware_demo(*, as_json: bool = False, use_color: bool = True) -> 
     else:
         col = _supports_color(use_color)
         print(_c("=" * 76, "36", col))
-        print(_c("  SIMATIC7-MCP — 60-Second Zero-Hardware Industrial Safety & PLC Demo", "1;36", col))
-        print(_c("  No Siemens license or physical PLC required (macOS / Linux / Windows)", "2", col))
+        print(_c("  Simatic7 MCP  /  Conveyor starter  /  Virtual S7-300", "1;36", col))
+        print(_c("  Local simulation only. No physical PLC or Siemens software required.", "2", col))
         print(_c("=" * 76, "36", col))
         for st in stages:
             badge = st["badge"]
             b_color = "1;32" if badge in ("PASS", "VERIFIED") else ("1;33" if badge == "BLOCKED" else "1;31")
             print(
-                f"\n  [{_c(badge.center(8), b_color, col)}] Stage {st['stage']}/6 — "
-                f"{_c(st['title'], '1', col)} ({st['latency_ms']} ms)"
+                f"\n  [{_c(badge.center(8), b_color, col)}] {st['stage']}/6  "
+                f"{_c(st['title'], '1', col)}"
             )
             print(f"             {st['summary']}")
         print("\n" + _c("-" * 76, "36", col))
         status_str = _c("ALL 6 STAGES VERIFIED", "1;32", col) if all_ok else _c("DEMO FAILED", "1;31", col)
         print(f"  Result: {status_str} in {total_ms} ms")
-        print("  Next step (connect to Claude Desktop / Claude Code / VS Code / Cursor / Codex):")
-        print("    simatic-s7-mcp init-client --client all")
-        print("  Or run via uvx:")
-        print("    uvx simatic-s7-classic-mcp")
+        print("  Connect an MCP client in read-only mode:")
+        print("  https://github.com/seanjethro/simatic7-mcp#connect-an-mcp-client")
         print(_c("=" * 76, "36", col))
 
     return result

@@ -12,7 +12,7 @@ startCommand:
         type: string
         enum: ["gateway", "direct", "profile:authoring", "profile:verify", "profile:commissioning"]
         default: "gateway"
-        description: "Static tool surface (default 4-tool gateway uses ~513 tokens)."
+        description: "Choose the four-tool gateway, a role profile, or all individual tools."
       writesEnabled:
         type: boolean
         default: false
@@ -21,7 +21,9 @@ startCommand:
     (config) => ({
       command: "uvx",
       args: [
-        "simatic-s7-classic-mcp",
+        "--from",
+        "git+https://github.com/seanjethro/simatic7-mcp",
+        "simatic-s7-mcp",
         "--mode",
         config.mode || "read-only",
         "--surface",

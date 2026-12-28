@@ -283,6 +283,11 @@ class TestMCP2026Compliance(unittest.TestCase):
         self.assertTrue(cfg["ok"])
         self.assertEqual(cfg["client"], "claude-desktop")
         self.assertEqual(cfg["config"]["mcpServers"]["simatic-s7-classic"]["command"], "uvx")
+        self.assertEqual(
+            cfg["config"]["mcpServers"]["simatic-s7-classic"]["args"],
+            ["--from", "git+https://github.com/seanjethro/simatic7-mcp",
+             "simatic-s7-mcp", "--mode", "read-only", "--surface", "gateway"],
+        )
         self.assertIn("macos", cfg["target_files"])
         self.assertIn("linux", cfg["target_files"])
         self.assertIn("windows", cfg["target_files"])

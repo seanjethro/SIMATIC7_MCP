@@ -1085,7 +1085,10 @@ class _LADVectorRenderer:
         pg.rect(x_left, top_y - header_h - rung_h, w_full, header_h + rung_h, fill=CLR_WHITE, stroke=CLR_BORDER, line_width=0.7)
         pg.rect(x_left, top_y - header_h, w_full, header_h, fill=CLR_ZEBRA, stroke=CLR_BORDER, line_width=0.5)
         badge_txt = "PURE LAD" if net.converted_pure_lad else "LAD/STL"
-        pg.text(x_left + 8.0, top_y - 14.0, _truncate_text(f"Network {net.index}: {net.title}", w_full - 90.0, 8.8), font="F2", size=8.8, color=CLR_INK)
+        # Converted blocks can already include the network number in TITLE.
+        prefix = f"Network {net.index}"
+        label = net.title if net.title == prefix or net.title.startswith(prefix + ":") else f"{prefix}: {net.title}"
+        pg.text(x_left + 8.0, top_y - 14.0, _truncate_text(label, w_full - 90.0, 8.8), font="F2", size=8.8, color=CLR_INK)
         pg.text(x_left + w_full - 8.0, top_y - 13.5, badge_txt, font="F2", size=7.0, color=CLR_TEAL, align="right")
         if net.comment:
             pg.text(x_left + 8.0, top_y - 25.0, _truncate_text(f"// {net.comment}", w_full - 16.0, 7.2), font="F1", size=7.2, color=CLR_MUTED)

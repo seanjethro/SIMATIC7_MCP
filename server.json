@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
-  "name": "io.github.seniorhwan/simatic7-mcp",
-  "description": "Safety-gated pure-Python MCP server for Siemens S7-300/400 (STEP 7 Classic), S7-1200/1500 (S7comm PUT/GET), and built-in Virtual PLC with Ed25519 human sign-off and IEC 62443 audit ledger.",
+  "name": "io.github.seanjethro/simatic7-mcp",
+  "description": "Review Siemens STEP 7 logic, simulate S7 PLCs and export ladder diagrams as PDFs.",
   "repository": {
-    "url": "https://github.com/seniorhwan/simatic7-mcp",
+    "url": "https://github.com/seanjethro/simatic7-mcp",
     "source": "github"
   },
   "version": "3.2.0",

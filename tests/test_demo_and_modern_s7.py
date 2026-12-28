@@ -152,10 +152,26 @@ class TestModernS7PutGetAndZeroHardwareDemo(unittest.TestCase):
         self.assertTrue(by_id["ed25519_and_safe_state_interlock"]["authorized_at_standstill"])
         self.assertTrue(by_id["iec62443_audit_chain"]["tamper_detected"])
 
+    def test_readme_conveyor_network(self) -> None:
+        from examples.conveyor import SOURCE
+
+        self.assertIn(SOURCE, (REPO_ROOT / "README.md").read_text(encoding="utf-8"))
+        block = {"target_language": "LAD", "source_code": SOURCE}
+        before = json.loads(srv.s7_block_convert(action="validate", **block))
+        after = json.loads(srv.s7_block_convert(action="convert", **block))
+        self.assertIn("Parenthesized_OR_Rule", {v["rule_name"] for v in before["violations"]})
+        self.assertEqual(before["stl_fallback_networks"], 1)
+        self.assertEqual(after["stl_fallback_networks"], 0)
+        self.assertEqual(after["total_networks"], 1)
+
     def test_repo_launch_manifests_and_hygiene(self) -> None:
         self.assertFalse((REPO_ROOT / "COMPARISON_PLAN.md").exists(), "Private comparison scratch file must remain deleted")
         for rel in (
             "README.md",
+            "docs/conveyor.svg",
+            "docs/reference.md",
+            "examples/conveyor.py",
+            "examples/conveyor.pdf",
             "SECURITY.md",
             "CHANGELOG.md",
             "CONTRIBUTING.md",

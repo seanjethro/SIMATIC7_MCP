@@ -499,6 +499,8 @@ class TestMCPToolBinaryResourceReadOnlyAndCLI(unittest.TestCase):
         self.assertTrue(out_pdf.is_file())
         streams = _assert_valid_pdf_14(self, out_pdf.read_bytes())
         self.assertIn("Conveyor", "\n".join(streams))
+        self.assertIn("Network 1: Main Conveyor", "\n".join(streams))
+        self.assertNotIn("Network 1: Network 1:", "\n".join(streams))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="332" viewBox="0 0 1120 332" role="img" aria-labelledby="title desc">
+  <title id="title">Conveyor starter, from statement list to ladder logic</title>
+  <desc id="desc">OB1 reads Start I0.0 or the Motor contact Q0.0, then checks the normally closed Stop contact I0.1 before the Motor coil Q0.0.</desc>
+  <defs>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <path d="M22 0H0V22" fill="none" stroke="#294657" stroke-width="1" opacity=".52"/>
+    </pattern>
+  </defs>
+  <rect width="1120" height="332" rx="14" fill="#0d202e"/>
+  <rect width="304" height="332" rx="14" fill="#101c2a"/>
+  <path fill="url(#grid)" d="M304 0h802q14 0 14 14v304q0 14-14 14H304Z"/>
+  <path d="M304 0V332" stroke="#365264" stroke-width="2"/>
+  <g font-family="Consolas, 'Liberation Mono', monospace">
+    <g font-size="22" font-weight="bold" letter-spacing="2">
+      <text x="46" y="52" fill="#ffc37c">STL <tspan fill="#9fb4c7">/ OB1</tspan></text>
+      <text x="372" y="52" fill="#5eedd1">LAD <tspan fill="#adc3d3">/ CONVEYOR STARTER</tspan></text>
+    </g>
+    <g font-size="38" fill="#f6f9fc">
+      <text x="46" y="124"><tspan fill="#ffc37c">A</tspan><tspan x="133">I 0.0</tspan></text>
+      <text x="46" y="177"><tspan fill="#ffc37c">O</tspan><tspan x="133">Q 0.0</tspan></text>
+      <text x="46" y="230"><tspan fill="#ffc37c">AN</tspan><tspan x="133">I 0.1</tspan></text>
+      <text x="46" y="283"><tspan fill="#ffc37c">=</tspan><tspan x="133">Q 0.0</tspan></text>
+    </g>
+    <circle cx="304" cy="190" r="26" fill="#5eedd1"/>
+    <path d="M292 190H316m-10-10 10 10-10 10" stroke="#0d202e" fill="none" stroke-width="4" stroke-linejoin="round"/>
+    <!-- Start and the holding contact are in parallel. Stop is in series. -->
+    <g fill="none" stroke="#5eedd1" stroke-width="4">
+      <path d="M375 86V300M1064 86V300" stroke-width="6"/>
+      <path d="M375 190H423V132H520M423 190V253H520M544 132H641V253H544M641 190H747M771 190H939M979 190H1064"/>
+      <path d="M520 111V153M544 111V153M520 232V274M544 232V274M747 169V211M771 169V211M736 215L782 165"/>
+      <path d="M948 162Q920 190 948 218M970 162Q998 190 970 218"/>
+    </g>
+    <g fill="#5eedd1">
+      <circle cx="423" cy="190" r="6"/><circle cx="641" cy="190" r="6"/>
+    </g>
+    <g font-size="27" fill="#f6f9fc" text-anchor="middle" font-weight="bold">
+      <text x="532" y="97">Start</text>
+      <text x="532" y="222">Motor</text>
+      <text x="759" y="154">Stop</text>
+      <text x="959" y="149">Motor</text>
+    </g>
+    <g font-size="24" fill="#b3cadb" text-anchor="middle">
+      <text x="532" y="183">I 0.0</text>
+      <text x="532" y="305">Q 0.0</text>
+      <text x="759" y="244">I 0.1</text>
+      <text x="959" y="249">Q 0.0</text>
+    </g>
+  </g>
+</svg>

@@ -1,16 +1,18 @@
 # Simatic7-MCP (`simatic-s7-classic-mcp`)
 
-> Safety-gated, pure-Python Model Context Protocol (MCP) server for Siemens S7-300, S7-400 (STEP 7 Classic), S7-1200/1500 (S7comm PUT/GET), and built-in Virtual S7 PLCs with RFC 8032 Ed25519 human sign-off, read-only live I/O shadow replay, and an IEC 62443 SHA-256 hash-chained audit ledger.
+> Python MCP server for Siemens S7 PLCs. Review STEP 7 code, test changes on the virtual PLC and export ladder diagrams. Start with the GitHub source and select `--mode read-only` explicitly for inspection.
 
 ## Documentation & Skills
 
-- [README](README.md): Quick start, 60-second zero-hardware demo, compatibility matrix, Claude Desktop / Claude Code / VS Code setup, MCP Inspector, Streamable HTTP, and OT safety architecture.
+- [README](README.md) covers the offline demo, client setup and PLC compatibility.
+- [Tool reference](docs/reference.md) covers setup help, Inspector, local HTTP, the catalog and PDF resources.
+- [Conveyor example](examples/conveyor.py) validates and converts a single STL network over MCP and downloads a two-page [PDF](examples/conveyor.pdf).
 - [Agent Skill](skills/simatic-s7-plc/SKILL.md): Reusable operational playbook for AI agents authoring, verifying, and commissioning Siemens PLC logic safely.
 - [Security Policy & OT Threat Model](SECURITY.md): Fail-closed OT security controls, Ed25519 approval separation, SQLite WAL single-use tickets, and IEC 62443 audit ledger specification.
 - [Changelog](CHANGELOG.md): Version history and protocol upgrades.
-- [MCP Registry Manifest](server.json): Official MCP Registry package metadata (`io.github.seniorhwan/simatic7-mcp`).
+- [MCP Registry manifest](server.json) contains release metadata for `io.github.seanjethro/simatic7-mcp`. See the README for current installation commands.
 
-## MCP Protocol & Transport Support (2026-07-28 Spec Aligned)
+## MCP protocol and transports
 
 - **Dual Python SDK**: Supports both MCP Python SDK v2.0+ (`mcp.server.MCPServer`, `mcp.server.mcpserver.exceptions.ToolError`) and SDK v1.x (`mcp.server.fastmcp.FastMCP`).
 - **Transports**:
@@ -20,7 +22,7 @@
 
 ## Static 4-Tool Progressive Gateway (Default Surface)
 
-Instead of loading 44 upfront tool schemas (~13.6k tokens unoptimized), the default `--surface gateway` exposes 4 cache-static meta-tools (~513 tokens, >96% reduction):
+The default `--surface gateway` exposes four tools for 44 operations. Run `simatic-s7-mcp token-audit` for local schema size estimates.
 
 - `s7_discover(query, category, tools, detail, limit)`: Search 44 tools at 3 tiers (`names`, `compact` TOON table, or `schema` with parameter descriptions and examples).
 - `s7_call(tool, args, fields, format, max_bytes)`: Invoke any underlying STEP 7 / S7comm tool with field projection and 4 KB artifact cap.
@@ -53,7 +55,7 @@ Alternative static surfaces: `--surface direct` (44 tools) or `--surface profile
 - `simatic-s7-mcp demo [--json] [--no-color]`: 6-stage zero-hardware industrial safety & Virtual PLC demo.
 - `simatic-s7-mcp export-pdf [--project <name>] [--project-dir <dir>] [--output <file.pdf>] [--demo]`: Generate a complete vector PLC documentation PDF dossier from CLI.
 - `simatic-s7-mcp doctor`: Environment, SDK family, transport, and safety posture diagnostics.
-- `simatic-s7-mcp token-audit`: Exact `tools/list` and resource token benchmark.
+- `simatic-s7-mcp token-audit` estimates schema token counts.
 - `simatic-s7-mcp init-client --client claude-desktop|claude|vscode|antigravity|codex|all`: Generate client configs.
 - `simatic-s7-mcp safety-keygen`: Generate Ed25519 keypair (public key on MCP server, private key on engineer CLI).
 - `simatic-s7-mcp safety-policy-init`: Create SHA-256-pinned Plant Safety Policy template.
@@ -66,4 +68,4 @@ Alternative static surfaces: `--surface direct` (44 tools) or `--surface profile
 
 - **S7-300 / S7-400**: Default `rack=0, slot=2` (or `slot=3` on S7-400). Full tag read/write, MC7 block upload/download, and SZL `0x00A0` diagnostics.
 - **S7-1200 / S7-1500**: Default `rack=0, slot=1` with `S7_BASIC` TSAP and up to 960B PDU. Requires TIA Portal `Permit access with PUT/GET` and non-optimized Data Blocks for DB reads/writes. Classic MC7 block transfer and SZL `0x00A0` are not supported (returns `0x8104`).
-- **Fail-Closed OT Safety**: Live writes are blocked unless `S7_WRITES_ENABLED=true`, `--mode full`, `confirm_live_write=true`, automated safety gates pass, live safe-state interlocks hold, and a single-use human Ed25519 ticket is supplied.
+- Follow [SECURITY.md](SECURITY.md) and the site's approval process. Never infer download qualification from a simulated result. Physical writes are disabled by default. Approval and interlock checks depend on target policy.

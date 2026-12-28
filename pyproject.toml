@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "simatic-s7-classic-mcp"
 version = "3.2.0"
-description = "Safety-gated, pure-Python MCP server for Siemens S7-300/400 (STEP 7 Classic), S7-1200/1500 (S7comm PUT/GET), and built-in Virtual PLC with Ed25519 human sign-off, shadow replay, and IEC 62443 audit ledger"
+description = "MCP server for Siemens S7 PLCs. Review STEP 7 logic, test on a virtual PLC and export ladder diagrams as PDFs."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -50,11 +50,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/seniorhwan/simatic7-mcp"
-Repository = "https://github.com/seniorhwan/simatic7-mcp"
-Issues = "https://github.com/seniorhwan/simatic7-mcp/issues"
-Changelog = "https://github.com/seniorhwan/simatic7-mcp/blob/main/CHANGELOG.md"
-Security = "https://github.com/seniorhwan/simatic7-mcp/blob/main/SECURITY.md"
+Homepage = "https://github.com/seanjethro/simatic7-mcp"
+Repository = "https://github.com/seanjethro/simatic7-mcp"
+Issues = "https://github.com/seanjethro/simatic7-mcp/issues"
+Changelog = "https://github.com/seanjethro/simatic7-mcp/blob/main/CHANGELOG.md"
+Security = "https://github.com/seanjethro/simatic7-mcp/blob/main/SECURITY.md"
 
 [project.optional-dependencies]
 windows = [
