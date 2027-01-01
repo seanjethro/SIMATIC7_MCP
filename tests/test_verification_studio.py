@@ -62,6 +62,22 @@ class TestSiemensVerificationStudio(unittest.TestCase):
         session.run_fat_suite(custom_scenarios=[{"id": "bad", "steps": [{"op": "fault", "fault_id": "typo"}]}])
         self.assertIn("Unknown fault 'typo'", session.export_fat_report()["content"])
 
+    def test_rejected_fat_request_cannot_export_previous_approval(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        for args in ({"custom_scenarios": []}, {"test_id": "missing"}):
+            self.assertTrue(session.run_fat_suite()["passed"])
+            rejected = session.run_fat_suite(**args)
+            self.assertFalse(rejected["ok"])
+            report = session.export_fat_report()
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["error"], rejected["error"])
+
+    def test_invalid_step_container_fails_case(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        result = session.run_fat_suite(custom_scenarios=[{"id": "bad", "steps": 123}])
+        self.assertFalse(result["passed"])
+        self.assertIn("steps", result["cases"][0]["error"])
+
     def test_all_three_presets_load_and_pass_full_fat_suites(self):
         self.assertEqual(
             set(SIEMENS_PRESETS.keys()),
