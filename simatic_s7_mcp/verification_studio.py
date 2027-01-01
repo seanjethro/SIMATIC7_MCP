@@ -2584,10 +2584,14 @@ class SiemensVerificationSession:
         project_fingerprint_override: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Run one or all FAT cases in fresh isolated clones and issue a SHA-256 FAT Gate Certificate."""
-        active_suite = list(custom_scenarios) if custom_scenarios else list(self.fat_suite)
-        cases_to_run = [c for c in active_suite if (not test_id or c["id"] == test_id)]
+        active_suite = list(self.fat_suite if custom_scenarios is None else custom_scenarios)
+        cases_to_run = [c for c in active_suite if not test_id or c.get("id") == test_id]
         if not cases_to_run:
-            return {"ok": False, "error": f"No FAT test cases matched '{test_id}'."}
+            error = (f"No FAT test cases matched '{test_id}'." if active_suite
+                     else "FAT suite must contain at least one scenario.")
+            with self._lock:
+                self.fat_results = {"executed": False, "passed": False, "cases": [], "error": error}
+            return {"ok": False, "error": error}
 
         t0 = time.perf_counter()
         results: List[Dict[str, Any]] = []
@@ -2600,27 +2604,38 @@ class SiemensVerificationSession:
             case_t0 = time.perf_counter()
 
             case_error: Optional[str] = None
-            for step in case.get("steps") or []:
+            steps = case.get("steps", [])
+            if not isinstance(steps, list):
+                case_passed = False
+                case_error = "FAT steps must be a list."
+                steps = []
+            for step in steps:
                 if not isinstance(step, dict) or "op" not in step:
                     case_passed = False
                     case_error = f"Malformed FAT step: {step!r}"
                     break
                 op = step["op"]
                 try:
+                    result = None
                     if op == "write":
-                        clone.write_tag(step["address"], step["value"], data_type=step.get("data_type"))
+                        result = clone.write_tag(step["address"], step["value"], data_type=step.get("data_type"))
                     elif op == "force":
-                        clone.set_force(step["address"], step["value"], data_type=step.get("data_type"))
+                        result = clone.set_force(step["address"], step["value"], data_type=step.get("data_type"))
                     elif op == "unforce":
-                        clone.remove_force(step["address"])
+                        result = clone.remove_force(step["address"])
                     elif op == "fault":
-                        clone.set_fault(step["fault_id"], bool(step.get("active", True)))
+                        result = clone.set_fault(step["fault_id"], bool(step.get("active", True)))
                     elif op == "brownout":
-                        clone.trigger_brownout_warm_restart()
+                        result = clone.trigger_brownout_warm_restart()
                     elif op == "step":
-                        clone.step(cycles=int(step.get("cycles", 1)))
+                        cycles = step.get("cycles", 1)
+                        if type(cycles) is not int or not 1 <= cycles <= 500:
+                            raise ValueError("cycles must be an integer from 1 to 500")
+                        result = clone.step(cycles=cycles)
+                        if result["executed_cycles"] != cycles:
+                            raise ValueError(f"Executed {result['executed_cycles']} of {cycles} requested scans")
                     elif op == "assert":
-                        actual = clone._safe_read(step["address"], step.get("data_type"))
+                        actual = clone.plc.read_address(step["address"], step.get("data_type"))
                         expected = step["expect"]
                         ok = (bool(actual) == bool(expected)) if isinstance(expected, bool) else (actual == expected)
                         if not ok:
@@ -2635,7 +2650,7 @@ class SiemensVerificationSession:
                             }
                         )
                     elif op == "assert_range":
-                        actual = float(clone._safe_read(step["address"], step.get("data_type") or "REAL"))
+                        actual = float(clone.plc.read_address(step["address"], step.get("data_type") or "REAL"))
                         lo, hi = float(step["min"]), float(step["max"])
                         ok = lo <= actual <= hi
                         if not ok:
@@ -2668,6 +2683,8 @@ class SiemensVerificationSession:
                         case_passed = False
                         case_error = f"Unknown FAT step op '{op}'."
                         break
+                    if result is not None and not result["ok"]:
+                        raise ValueError(result["error"])
                 except (KeyError, TypeError, ValueError) as exc:
                     case_passed = False
                     case_error = f"Invalid FAT step '{op}': {exc}"
@@ -2733,22 +2750,10 @@ class SiemensVerificationSession:
             "fat_network_coverage_pct": cov_pct,
             "cases": results,
             "fat_gate_certificate": cert,
+            "partial_run": bool(test_id),
         }
         with self._lock:
-            if not test_id:
-                self.fat_results = summary
-            else:
-                existing = {c["id"]: c for c in self.fat_results.get("cases", [])}
-                for r in results:
-                    existing[r["id"]] = r
-                merged = [existing[c["id"]] for c in active_suite if c["id"] in existing]
-                self.fat_results = {
-                    **summary,
-                    "cases": merged,
-                    "passed_count": sum(1 for r in merged if r["passed"]),
-                    "total_count": len(merged),
-                    "passed": all(r["passed"] for r in merged) and self.static_audit.get("passed", True),
-                }
+            self.fat_results = summary
             self._log_diag(
                 "0x4601",
                 "info" if summary["passed"] else "error",
@@ -2779,11 +2784,16 @@ class SiemensVerificationSession:
 
     def export_fat_report(self, fmt: str = "markdown") -> Dict[str, Any]:
         with self._lock:
+            if self.fat_results.get("error"):
+                return {"ok": False, "error": self.fat_results["error"]}
             if not self.fat_results.get("executed"):
                 self.run_fat_suite()
             stats = self._scan_stats()
             covered = sum(1 for v in self.network_coverage.values() if v > 0)
             total_nw = max(1, len(self.network_coverage))
+            verdict = "HOLD_DEFECTS_OPEN"
+            if self.fat_results.get("passed") and self.static_audit.get("passed"):
+                verdict = "HOLD_PARTIAL_RUN" if self.fat_results["partial_run"] else "APPROVED_FOR_COMMISSIONING"
             cert = {
                 "certificate_type": "SIEMENS_STEP7_FAT_SIGNOFF",
                 "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -2796,7 +2806,7 @@ class SiemensVerificationSession:
                 "scan_watchdog": stats,
                 "live_network_coverage_pct": round((covered / total_nw) * 100.0, 1),
                 "fat_results": self.fat_results,
-                "verdict": "APPROVED_FOR_COMMISSIONING" if (self.fat_results.get("passed") and self.static_audit.get("passed")) else "HOLD_DEFECTS_OPEN",
+                "verdict": verdict,
             }
             if fmt.lower() == "json":
                 return {"ok": True, "format": "json", "content": json.dumps(cert, indent=2), "certificate": cert}
@@ -2826,6 +2836,8 @@ class SiemensVerificationSession:
             lines.append("## 3. Assertion Evidence")
             for c in self.fat_results.get("cases", []):
                 lines.append(f"### {c['id']} — {c['name']}")
+                if c.get("error"):
+                    lines.append(f"- Step failed: {c['error']}")
                 for a in c.get("assertions", []):
                     lines.append(f"- [{'x' if a['passed'] else ' '}] **{a['label']}** (`{a['address']}`: expected `{a['expected']}`, actual `{a['actual']}`)")
                 lines.append("")

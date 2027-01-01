@@ -15,6 +15,69 @@ import simatic_s7_mcp_server as srv
 
 
 class TestSiemensVerificationStudio(unittest.TestCase):
+    def test_invalid_fat_steps_cannot_pass_a_valid_assertion(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        valid = {"op": "assert", "address": "M0.0", "expect": False}
+        for step in (
+            dict(valid, address="INVALID"),
+            {"op": "assert_range", "address": "INVALID", "min": 0, "max": 1},
+            {"op": "fault", "fault_id": "typo"},
+            *({"op": "step", "cycles": n} for n in (0, -1, 501, 1.5, True)),
+        ):
+            with self.subTest(step=step):
+                result = session.run_fat_suite(custom_scenarios=[{"id": "bad", "steps": [valid, step]}])
+                self.assertFalse(result["passed"])
+                self.assertIn("error", result["cases"][0])
+                self.assertFalse(result["fat_gate_certificate"]["passed"])
+
+    def test_empty_custom_fat_does_not_substitute_preset(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        self.assertFalse(session.run_fat_suite(custom_scenarios=[])["ok"])
+
+    def test_compact_fat_returns_failed_cases_and_selection_errors(self):
+        bad = {"id": "typo", "steps": [{"op": "unknown"}]}
+        report = json.loads(srv.s7_verify_run_fat(custom_scenarios=[bad]))
+        self.assertFalse(report["success"])
+        self.assertEqual([case["id"] for case in report["failed_scenarios"]], ["typo"])
+        self.assertIn("Unknown FAT", report["failed_scenarios"][0]["error"])
+        missing = json.loads(srv.s7_verify_run_fat(test_id="missing"))
+        self.assertIn("missing", missing["error"])
+
+    def test_partial_run_cannot_sign_off_or_reuse_previous_suite(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        first = session.fat_suite[0]["id"]
+        for previous_run in (False, True):
+            if previous_run:
+                session.run_fat_suite()
+                self.assertEqual(session.export_fat_report()["certificate"]["verdict"], "APPROVED_FOR_COMMISSIONING")
+            result = session.run_fat_suite(test_id=first)
+            self.assertTrue(result["passed"])
+            report = session.export_fat_report()
+            self.assertEqual(report["certificate"]["verdict"], "HOLD_PARTIAL_RUN")
+            self.assertIn("HOLD_PARTIAL_RUN", report["content"])
+            self.assertEqual(report["certificate"]["fat_results"]["total_count"], 1)
+
+    def test_fat_report_includes_step_failure_reason(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        session.run_fat_suite(custom_scenarios=[{"id": "bad", "steps": [{"op": "fault", "fault_id": "typo"}]}])
+        self.assertIn("Unknown fault 'typo'", session.export_fat_report()["content"])
+
+    def test_rejected_fat_request_cannot_export_previous_approval(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        for args in ({"custom_scenarios": []}, {"test_id": "missing"}):
+            self.assertTrue(session.run_fat_suite()["passed"])
+            rejected = session.run_fat_suite(**args)
+            self.assertFalse(rejected["ok"])
+            report = session.export_fat_report()
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["error"], rejected["error"])
+
+    def test_invalid_step_container_fails_case(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        result = session.run_fat_suite(custom_scenarios=[{"id": "bad", "steps": 123}])
+        self.assertFalse(result["passed"])
+        self.assertIn("steps", result["cases"][0]["error"])
+
     def test_all_three_presets_load_and_pass_full_fat_suites(self):
         self.assertEqual(
             set(SIEMENS_PRESETS.keys()),

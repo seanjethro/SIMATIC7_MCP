@@ -35,6 +35,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -1890,7 +1891,16 @@ class ApprovalTicketManager:
         conn = sqlite3.connect(str(self._db_path), timeout=15.0, isolation_level=None)
         try:
             conn.execute("PRAGMA busy_timeout=15000;")
-            conn.execute("PRAGMA journal_mode=WAL;")
+            # A concurrent first open can return SQLITE_BUSY without waiting for busy_timeout.
+            deadline = time.monotonic() + 1.0
+            while True:
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL;")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if str(exc) != "database is locked" or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
             conn.execute("PRAGMA synchronous=FULL;")
             conn.execute(
                 """
