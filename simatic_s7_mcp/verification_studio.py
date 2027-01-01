@@ -2743,22 +2743,10 @@ class SiemensVerificationSession:
             "fat_network_coverage_pct": cov_pct,
             "cases": results,
             "fat_gate_certificate": cert,
+            "partial_run": bool(test_id),
         }
         with self._lock:
-            if not test_id:
-                self.fat_results = summary
-            else:
-                existing = {c["id"]: c for c in self.fat_results.get("cases", [])}
-                for r in results:
-                    existing[r["id"]] = r
-                merged = [existing[c["id"]] for c in active_suite if c["id"] in existing]
-                self.fat_results = {
-                    **summary,
-                    "cases": merged,
-                    "passed_count": sum(1 for r in merged if r["passed"]),
-                    "total_count": len(merged),
-                    "passed": all(r["passed"] for r in merged) and self.static_audit.get("passed", True),
-                }
+            self.fat_results = summary
             self._log_diag(
                 "0x4601",
                 "info" if summary["passed"] else "error",
@@ -2794,6 +2782,9 @@ class SiemensVerificationSession:
             stats = self._scan_stats()
             covered = sum(1 for v in self.network_coverage.values() if v > 0)
             total_nw = max(1, len(self.network_coverage))
+            verdict = "HOLD_DEFECTS_OPEN"
+            if self.fat_results.get("passed") and self.static_audit.get("passed"):
+                verdict = "HOLD_PARTIAL_RUN" if self.fat_results["partial_run"] else "APPROVED_FOR_COMMISSIONING"
             cert = {
                 "certificate_type": "SIEMENS_STEP7_FAT_SIGNOFF",
                 "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -2806,7 +2797,7 @@ class SiemensVerificationSession:
                 "scan_watchdog": stats,
                 "live_network_coverage_pct": round((covered / total_nw) * 100.0, 1),
                 "fat_results": self.fat_results,
-                "verdict": "APPROVED_FOR_COMMISSIONING" if (self.fat_results.get("passed") and self.static_audit.get("passed")) else "HOLD_DEFECTS_OPEN",
+                "verdict": verdict,
             }
             if fmt.lower() == "json":
                 return {"ok": True, "format": "json", "content": json.dumps(cert, indent=2), "certificate": cert}
@@ -2836,6 +2827,8 @@ class SiemensVerificationSession:
             lines.append("## 3. Assertion Evidence")
             for c in self.fat_results.get("cases", []):
                 lines.append(f"### {c['id']} — {c['name']}")
+                if c.get("error"):
+                    lines.append(f"- Step failed: {c['error']}")
                 for a in c.get("assertions", []):
                     lines.append(f"- [{'x' if a['passed'] else ' '}] **{a['label']}** (`{a['address']}`: expected `{a['expected']}`, actual `{a['actual']}`)")
                 lines.append("")
