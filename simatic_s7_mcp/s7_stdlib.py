@@ -64,7 +64,7 @@ def parse_iec_time_ms(val: Any) -> int:
 
 
 def parse_any_pointer(ptr_str: str) -> Optional[Dict[str, Any]]:
-    """Parse a Siemens ANY pointer: 'P#DB10.DBX0.0 BYTE 16', 'P#M 10.0 WORD 4', 'P#I0.0 BYTE 2'."""
+    """Parse a whole-byte, byte-aligned Siemens ANY pointer: 'P#DB10.DBX0.0 BYTE 16', 'P#M 10.0 WORD 4', 'P#I0.0 BYTE 2'."""
     s = str(ptr_str or "").strip()
     m = re.match(
         r"^P#\s*(?:DB\s*(\d+)\.\s*DBX\s*(\d+)\.([0-7])|([IEQM])\s*(\d+)\.([0-7]))\s+"
@@ -75,20 +75,23 @@ def parse_any_pointer(ptr_str: str) -> Optional[Dict[str, Any]]:
     if not m:
         return None
     type_sizes = {
-        "BOOL": 1, "BYTE": 1, "CHAR": 1,
+        "BYTE": 1, "CHAR": 1,
         "WORD": 2, "INT": 2,
         "DWORD": 4, "DINT": 4, "REAL": 4,
     }
     dtype = m.group(7).upper()
     count = int(m.group(8))
-    byte_len = count if dtype == "BOOL" else count * type_sizes[dtype]
+    bit_offset = int(m.group(3) or m.group(6))
+    if not count or bit_offset or (dtype == "BOOL" and count % 8):
+        return None
+    byte_len = count // 8 if dtype == "BOOL" else count * type_sizes[dtype]
     if m.group(1) is not None:
         return {
             "area": "DB",
             "area_code": 0x84,
             "db_number": int(m.group(1)),
             "byte_offset": int(m.group(2)),
-            "bit_offset": int(m.group(3)),
+            "bit_offset": bit_offset,
             "data_type": dtype,
             "count": count,
             "byte_length": byte_len,
@@ -101,7 +104,7 @@ def parse_any_pointer(ptr_str: str) -> Optional[Dict[str, Any]]:
         "area_code": area_codes[area],
         "db_number": 0,
         "byte_offset": int(m.group(5)),
-        "bit_offset": int(m.group(6)),
+        "bit_offset": bit_offset,
         "data_type": dtype,
         "count": count,
         "byte_length": byte_len,
@@ -643,12 +646,13 @@ def execute_stdlib_block(
         return {"RET_VAL": 0, "__RETURN__": 0}
 
     if canon == "SFC21":
-        src_p = parse_any_pointer(raw_up.get("BVAL") or str(p_up.get("BVAL", "")))
+        bval = raw_up.get("BVAL") or str(p_up.get("BVAL", ""))
+        src_p = parse_any_pointer(bval)
         dst_p = parse_any_pointer(raw_up.get("BLK") or str(p_up.get("BLK", "")))
-        if not dst_p:
+        if not dst_p or (not src_p and bval.lstrip().upper().startswith("P#")):
             return {"RET_VAL": -32477, "__RETURN__": -32477}
         if src_p:
-            pattern = plc.read_bytes(src_p["area_code"], src_p["db_number"], src_p["byte_offset"], max(1, src_p["byte_length"]))
+            pattern = plc.read_bytes(src_p["area_code"], src_p["db_number"], src_p["byte_offset"], src_p["byte_length"])
         else:
             b = int(p_up.get("BVAL", 0)) & 0xFF
             pattern = bytes([b])
