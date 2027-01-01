@@ -27,6 +27,32 @@ class TestS7StandardLibrary(unittest.TestCase):
     def setUp(self):
         self.plc = VirtualS7PLC()
 
+    def test_packed_bool_transfers_preserve_neighboring_bytes(self):
+        self.plc.write_bytes(0x84, 3, 0, b"abcdefgh")
+        dst = "P#DB3.DBX0.0 BOOL 8"
+        result = execute_stdlib_block(self.plc, "SFC21", {"BVAL": 65, "BLK": dst})
+        self.assertEqual(result["RET_VAL"], 0)
+        self.assertEqual(self.plc.read_bytes(0x84, 3, 0, 8), b"Abcdefgh")
+        result = execute_stdlib_block(self.plc, "SFC20", {
+            "SRCBLK": dst, "DSTBLK": "P#DB3.DBX2.0 BYTE 4",
+        })
+        self.assertEqual(result["RET_VAL"], 0)
+        self.assertEqual(self.plc.read_bytes(0x84, 3, 0, 8), b"AbAdefgh")
+
+    def test_unsupported_bit_transfers_leave_memory_unchanged(self):
+        dst = "P#DB3.DBX0.0 BYTE 2"
+        self.plc.write_bytes(0x84, 3, 0, b"ab")
+        for ptr in ("P#M0.0 BOOL 7", "P#M0.1 BOOL 8", "P#M0.0 BOOL 0"):
+            for block, params in (
+                ("SFC20", {"SRCBLK": ptr, "DSTBLK": dst}),
+                ("SFC21", {"BVAL": ptr, "BLK": dst}),
+                ("SFC21", {"BVAL": 1, "BLK": ptr}),
+            ):
+                with self.subTest(block=block, params=params):
+                    result = execute_stdlib_block(self.plc, block, params)
+                    self.assertEqual(result["RET_VAL"], -32477)
+                    self.assertEqual(self.plc.read_bytes(0x84, 3, 0, 2), b"ab")
+
     def test_parse_iec_time_and_any_pointer(self):
         self.assertEqual(parse_iec_time_ms("T#5S"), 5000)
         self.assertEqual(parse_iec_time_ms("T#1S500MS"), 1500)
