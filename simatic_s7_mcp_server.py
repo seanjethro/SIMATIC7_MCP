@@ -13599,7 +13599,7 @@ def s7_verify_run_fat(
 
     # Summary-first default: offload full per-assertion trace to ArtifactStore, surface failures inline
     art = ARTIFACT_STORE.store(full_payload, tool_name="s7_verify_run_fat")
-    results_list = res.get("results") or []
+    results_list = res.get("cases") or []
     failed_scenarios = [r for r in results_list if not r.get("passed", True)]
     compact: Dict[str, Any] = {
         "success": ok,
@@ -13615,6 +13615,8 @@ def s7_verify_run_fat(
     }
     if not ok:
         compact["failure_category"] = FailureCategory.FAT_GATE_FAILED.value
+        if res.get("error"):
+            compact["error"] = res["error"]
         compact["failed_scenarios"] = failed_scenarios[:5]
     return _mcp_json(compact, tool_name="s7_verify_run_fat")
 

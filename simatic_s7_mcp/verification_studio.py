@@ -2584,8 +2584,10 @@ class SiemensVerificationSession:
         project_fingerprint_override: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Run one or all FAT cases in fresh isolated clones and issue a SHA-256 FAT Gate Certificate."""
-        active_suite = list(custom_scenarios) if custom_scenarios else list(self.fat_suite)
-        cases_to_run = [c for c in active_suite if (not test_id or c["id"] == test_id)]
+        active_suite = list(self.fat_suite if custom_scenarios is None else custom_scenarios)
+        if not active_suite:
+            return {"ok": False, "error": "FAT suite must contain at least one scenario."}
+        cases_to_run = [c for c in active_suite if not test_id or c.get("id") == test_id]
         if not cases_to_run:
             return {"ok": False, "error": f"No FAT test cases matched '{test_id}'."}
 
@@ -2607,20 +2609,26 @@ class SiemensVerificationSession:
                     break
                 op = step["op"]
                 try:
+                    result = None
                     if op == "write":
-                        clone.write_tag(step["address"], step["value"], data_type=step.get("data_type"))
+                        result = clone.write_tag(step["address"], step["value"], data_type=step.get("data_type"))
                     elif op == "force":
-                        clone.set_force(step["address"], step["value"], data_type=step.get("data_type"))
+                        result = clone.set_force(step["address"], step["value"], data_type=step.get("data_type"))
                     elif op == "unforce":
-                        clone.remove_force(step["address"])
+                        result = clone.remove_force(step["address"])
                     elif op == "fault":
-                        clone.set_fault(step["fault_id"], bool(step.get("active", True)))
+                        result = clone.set_fault(step["fault_id"], bool(step.get("active", True)))
                     elif op == "brownout":
-                        clone.trigger_brownout_warm_restart()
+                        result = clone.trigger_brownout_warm_restart()
                     elif op == "step":
-                        clone.step(cycles=int(step.get("cycles", 1)))
+                        cycles = step.get("cycles", 1)
+                        if type(cycles) is not int or not 1 <= cycles <= 500:
+                            raise ValueError("cycles must be an integer from 1 to 500")
+                        result = clone.step(cycles=cycles)
+                        if result["executed_cycles"] != cycles:
+                            raise ValueError(f"Executed {result['executed_cycles']} of {cycles} requested scans")
                     elif op == "assert":
-                        actual = clone._safe_read(step["address"], step.get("data_type"))
+                        actual = clone.plc.read_address(step["address"], step.get("data_type"))
                         expected = step["expect"]
                         ok = (bool(actual) == bool(expected)) if isinstance(expected, bool) else (actual == expected)
                         if not ok:
@@ -2635,7 +2643,7 @@ class SiemensVerificationSession:
                             }
                         )
                     elif op == "assert_range":
-                        actual = float(clone._safe_read(step["address"], step.get("data_type") or "REAL"))
+                        actual = float(clone.plc.read_address(step["address"], step.get("data_type") or "REAL"))
                         lo, hi = float(step["min"]), float(step["max"])
                         ok = lo <= actual <= hi
                         if not ok:
@@ -2668,6 +2676,8 @@ class SiemensVerificationSession:
                         case_passed = False
                         case_error = f"Unknown FAT step op '{op}'."
                         break
+                    if result is not None and not result["ok"]:
+                        raise ValueError(result["error"])
                 except (KeyError, TypeError, ValueError) as exc:
                     case_passed = False
                     case_error = f"Invalid FAT step '{op}': {exc}"
