@@ -43,6 +43,25 @@ class TestSiemensVerificationStudio(unittest.TestCase):
         missing = json.loads(srv.s7_verify_run_fat(test_id="missing"))
         self.assertIn("missing", missing["error"])
 
+    def test_partial_run_cannot_sign_off_or_reuse_previous_suite(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        first = session.fat_suite[0]["id"]
+        for previous_run in (False, True):
+            if previous_run:
+                session.run_fat_suite()
+                self.assertEqual(session.export_fat_report()["certificate"]["verdict"], "APPROVED_FOR_COMMISSIONING")
+            result = session.run_fat_suite(test_id=first)
+            self.assertTrue(result["passed"])
+            report = session.export_fat_report()
+            self.assertEqual(report["certificate"]["verdict"], "HOLD_PARTIAL_RUN")
+            self.assertIn("HOLD_PARTIAL_RUN", report["content"])
+            self.assertEqual(report["certificate"]["fat_results"]["total_count"], 1)
+
+    def test_fat_report_includes_step_failure_reason(self):
+        session = SiemensVerificationSession("conveyor_motor")
+        session.run_fat_suite(custom_scenarios=[{"id": "bad", "steps": [{"op": "fault", "fault_id": "typo"}]}])
+        self.assertIn("Unknown fault 'typo'", session.export_fat_report()["content"])
+
     def test_all_three_presets_load_and_pass_full_fat_suites(self):
         self.assertEqual(
             set(SIEMENS_PRESETS.keys()),
