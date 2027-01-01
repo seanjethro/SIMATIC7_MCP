@@ -2585,11 +2585,13 @@ class SiemensVerificationSession:
     ) -> Dict[str, Any]:
         """Run one or all FAT cases in fresh isolated clones and issue a SHA-256 FAT Gate Certificate."""
         active_suite = list(self.fat_suite if custom_scenarios is None else custom_scenarios)
-        if not active_suite:
-            return {"ok": False, "error": "FAT suite must contain at least one scenario."}
         cases_to_run = [c for c in active_suite if not test_id or c.get("id") == test_id]
         if not cases_to_run:
-            return {"ok": False, "error": f"No FAT test cases matched '{test_id}'."}
+            error = (f"No FAT test cases matched '{test_id}'." if active_suite
+                     else "FAT suite must contain at least one scenario.")
+            with self._lock:
+                self.fat_results = {"executed": False, "passed": False, "cases": [], "error": error}
+            return {"ok": False, "error": error}
 
         t0 = time.perf_counter()
         results: List[Dict[str, Any]] = []
@@ -2602,7 +2604,12 @@ class SiemensVerificationSession:
             case_t0 = time.perf_counter()
 
             case_error: Optional[str] = None
-            for step in case.get("steps") or []:
+            steps = case.get("steps", [])
+            if not isinstance(steps, list):
+                case_passed = False
+                case_error = "FAT steps must be a list."
+                steps = []
+            for step in steps:
                 if not isinstance(step, dict) or "op" not in step:
                     case_passed = False
                     case_error = f"Malformed FAT step: {step!r}"
@@ -2777,6 +2784,8 @@ class SiemensVerificationSession:
 
     def export_fat_report(self, fmt: str = "markdown") -> Dict[str, Any]:
         with self._lock:
+            if self.fat_results.get("error"):
+                return {"ok": False, "error": self.fat_results["error"]}
             if not self.fat_results.get("executed"):
                 self.run_fat_suite()
             stats = self._scan_stats()
